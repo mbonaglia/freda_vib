@@ -105,6 +105,35 @@ def test_camera_axis_setting():
         pass
 
 
+def test_record_resume_no_duplicates():
+    """Restarting record_freda on the same folder (crash/reboot) must not duplicate rows."""
+    import os, tempfile, time as _t
+    import record_freda as R
+
+    class FakeDAQ:
+        def __init__(self): self.n = 0
+        def status(self):
+            self.n += 2560
+            return {'statusCode': 4, 'sampleRate': 2560.0, 'samplesAcquired': self.n,
+                    'startInfo': {'epochTime': 1000.0}}
+        def job_descriptor(self):
+            return {'channels': [{'number': i, 'name': n} for i, n in
+                                 enumerate(['board_x', 'board_y', 'board_z', 'camera'])]}
+        def samples(self, start, n, nch):
+            return np.tile(np.arange(start, start + n)[:, None], (1, nch)).astype(float)
+
+    out = tempfile.mkdtemp()
+    daq = FakeDAQ()
+    R.run(daq, out, duration=0, poll=0, log=lambda m: None, until=_t.time() + 0.3)
+    path = os.path.join(out, os.listdir(out)[0])
+    with open(path, 'a') as f:                      # simulate a kill in the middle of a row
+        f.write('1001.2')
+    R.run(daq, out, duration=0, poll=0, log=lambda m: None, until=_t.time() + 0.3)
+    t = np.loadtxt(path, delimiter=',', skiprows=1)[:, 0]
+    assert len(t) > 2560 and np.all(np.diff(t) > 0)
+    assert np.allclose(np.diff(t), 1 / 2560.0, atol=2e-5)          # times written with 10 us resolution
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):
