@@ -33,8 +33,22 @@ def newest_age(pattern):
     return min(time.time() - os.path.getmtime(f) for f in files) if files else 1e9
 
 
+def network_up():
+    """True if the lab network (VPN) answers: WebDAQ or workstation."""
+    import socket
+    for host, port in (('192.168.30.61', 80), ('192.168.30.100', 22)):
+        try:
+            socket.create_connection((host, port), timeout=4).close()
+            return True
+        except OSError:
+            pass
+    return False
+
+
 def check():
     global seen_log
+    if not network_up():
+        return ['lab network (VPN) down: WebDAQ and workstation unreachable']
     p = []
     if newest_age(os.path.join(RUN, 'status.json')) > 180:
         p.append('supervisor not writing status.json for >3 min')
@@ -68,14 +82,14 @@ def check():
                 p.append(f"PT controller temperature {r['temp_cryostat_ptctrl']} K")
             on, _ = P.target(PLAN, dt.datetime.now(P.UTC))
             want = 'start' if on else 'stop'
-            if r['pt_vibration_cfg'] != want:
+            if PLAN.get('avr_driver') != 'pt_seq' and r['pt_vibration_cfg'] != want:
                 p.append(f"AVR is {r['pt_vibration_cfg']} but the plan wants {want} (camera restarted or changed by hand?)")
         except Exception as e:
             p.append(f'camera/fredalab server unreachable: {type(e).__name__}')
     try:
         rows = open(os.path.join(RUN, 'state_log.csv')).read().splitlines()
         for r in rows[seen_log:]:
-            for word in ('NOT CONFIRMED', 'abort', ',error,', 'skipped', 'gave_up', 'supervisor_start'):
+            for word in ('NOT CONFIRMED', 'abort', ',error,', 'skipped', 'gave_up', 'supervisor_start', 'settle_timeout'):
                 if word in r and not (word == 'supervisor_start' and seen_log == 0):
                     p.append(f'state_log: {r}')
         seen_log = len(rows)
@@ -97,7 +111,9 @@ while dt.datetime.now(P.UTC) < PLAN['until']:
     for k in probs:
         bad_since.setdefault(k, now)
     # state_log events and stalled rotation are reported at once, the rest must last 5 min
-    lasting = [k for k, t0 in bad_since.items() if now - t0 >= 300 or k.startswith(('state_log', 'vibspec'))]
+    # a VPN outage is reported only after 30 min (the operator may reconnect from home); the rest after 5 min
+    lasting = [k for k, t0 in bad_since.items()
+               if now - t0 >= (1800 if k.startswith('lab network') else 300) or k.startswith(('state_log', 'vibspec'))]
     if lasting:
         print(time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime()), 'PROBLEM:', ' | '.join(lasting), flush=True)
         sys.exit(2)

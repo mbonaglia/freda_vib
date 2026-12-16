@@ -26,3 +26,15 @@ Safety rules followed:
 - Never `exec redovacuum`, never getter regeneration, no CCF restarts.
 - The WebDAQ is only read; vibspec (on the lab PC) must be running to rotate the job, or the WebDAQ
   disk fills (it did on 16 Dec 2026, ~2 h after vibspec stopped).
+
+Added on 16 Dec 2026:
+
+| File | What it does |
+|---|---|
+| `pt_seq.py` | Triaxial-on-case sequence. Default: 47 Hz off/on, step to 42 Hz with the AVR kept on, 42 Hz AVR restarted twice, 44 Hz, back to 47 Hz. `high`: 48/49/51/52 Hz with the AVR restarted at each (power limit 80 W). Survives VPN outages: pauses, resumes, adds the lost time to the state, aborts after 120 min. |
+| `wait_vpn.py` | Waits until the lab network (WebDAQ and workstation) answers. |
+| `launch_high.sh`, `watch_high.sh` | Unattended launch of the `high` sequence when the VPN comes up (preflight, supervisor, sequence) and of its watchdog. |
+
+`watchdog.py` now skips the AVR check when `avr_driver` is `pt_seq` in the plan and reports a lab-network (VPN) outage only after 30 min.
+Key result (VIB-001, 16 Dec): the AVR locks at 42-45 Hz only when restarted at that frequency (or carried up from a locked state);
+carried down from 47 Hz it does not lock. Restart the AVR after every `set ptfrequ`.
