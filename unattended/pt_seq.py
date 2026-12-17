@@ -15,7 +15,7 @@ import sys, time, subprocess, datetime as dt
 import fredalab as fl
 
 LOG = sys.argv[1]
-MODE = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] == 'high' else 'low'
+MODE = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] in ('high', 'repeat') else 'low'
 F2 = int(sys.argv[2]) if len(sys.argv) > 2 and MODE == 'low' else 44
 PMAX = 80.0 if MODE == 'high' else 60.0   # W; the PT draws 65-73 W at 51-52 Hz (sweep of 15 Dec)
 HIGH = [48, 49, 51, 52]                    # 'high' mode: AVR off then on (restarted) at each, 50 Hz only crossed
@@ -189,8 +189,33 @@ def pair(hz):
     avr(True); hold(STATE_MIN, f'{hz} Hz AVR on, restarted')
 
 
-log('sequence_start', f'triaxial on case; mode {MODE}; ' + (f'47 / {HIGH} restarted / 47' if MODE == 'high' else
+log('sequence_start', f'triaxial on case; mode {MODE}; ' + ('47 / 42 down / 42 restart 45 min / up 46 / 47 30 min / down 44 / 44 restart / 47' if MODE == 'repeat' else f'47 / {HIGH} restarted / 47' if MODE == 'high' else
     f'47 / 42 carried over / 42 restarted x2 / {F2} / 47') + f'; {STATE_MIN} min states; power limit {PMAX:.0f} W')
+if MODE == 'repeat':
+    # 17 Dec: repeatability of 42/44 Hz restarted, the 'direction rule' (kept on: up keeps/gains the lock, down loses it),
+    # a long locked hold at 42 Hz and whether a lock carried up from 42 Hz holds at 46-47 Hz.
+    try:
+        if round(float(rd()['pt_frequency'])) != 47:
+            raise Abort('PT not at 47 Hz at start')
+        pair(47)
+        ramp(42); hold(STATE_MIN, '42 Hz AVR on, kept on from 47 Hz (down-ramp)')
+        avr(False); hold(5, '42 Hz AVR off (short)')
+        avr(True); hold(45, '42 Hz AVR on, restarted (long hold)')
+        ramp(46); hold(STATE_MIN, '46 Hz AVR on, kept on from locked 42 Hz (up-ramp)')
+        ramp(47); hold(30, '47 Hz AVR on, kept on from locked 42 Hz (up-ramp)')
+        ramp(44); hold(STATE_MIN, '44 Hz AVR on, kept on from 47 Hz (down-ramp)')
+        avr(False); hold(5, '44 Hz AVR off (short)')
+        avr(True); hold(STATE_MIN, '44 Hz AVR on, restarted')
+        ramp(47); pair(47)
+        log('sequence_end', 'finished at 47 Hz, AVR on')
+    except Exception as e:
+        log('abort', f'{type(e).__name__}: {e}'.replace(',', ';')[:200])
+        try:
+            ramp(47)
+        finally:
+            avr(True)
+        sys.exit(2)
+    sys.exit(0)
 if MODE == 'high':
     try:
         if round(float(rd()['pt_frequency'])) != 47:
